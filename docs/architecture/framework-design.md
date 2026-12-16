@@ -2121,6 +2121,13 @@ Cache files are stored in the system temp directory (`$TMPDIR/darnit/<repo-hash>
 - **AND** a caller supplying none of them SHALL be unaffected
 - **AND** an envelope whose `version` differs from `CACHE_VERSION` SHALL be a miss, since an older envelope may hold a filtered audit
 
+#### Requirement: A dirty working tree is only fresh while its contents match (#1168)
+- **WHEN** `write_audit_cache()` runs with uncommitted changes in the working tree
+- **THEN** the envelope SHALL record a fingerprint of those contents: the tracked changes against `HEAD`, plus the contents of untracked, non-ignored files
+- **AND** `read_audit_cache()` SHALL treat a dirty tree whose fingerprint differs from the recorded one as a miss, since `HEAD` and the dirty flag can both match while the contents have changed
+- **AND** an envelope without a fingerprint SHALL be a miss while the tree is dirty, so a cache written before this field existed is re-audited
+- **AND** a clean working tree SHALL be judged by the commit hash alone, as before
+
 #### Requirement: Remediation consumes cached audit results
 - **WHEN** `remediate_audit_findings()` is called
 - **THEN** it SHALL read through the store selected by `[stores.cache]`, the same store the audit writes to

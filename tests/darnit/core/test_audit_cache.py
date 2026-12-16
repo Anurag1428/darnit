@@ -15,6 +15,7 @@ from darnit.core.audit_cache import (
     _get_cache_dir,
     _get_head_commit,
     _is_working_tree_dirty,
+    _working_tree_fingerprint,
     invalidate_audit_cache,
     read_audit_cache,
     write_audit_cache,
@@ -133,6 +134,7 @@ class TestWriteReadRoundTrip:
             "timestamp",
             "commit",
             "commit_dirty",
+            "worktree_fingerprint",
             "level",
             "framework",
             "target",
@@ -190,6 +192,92 @@ class TestStalenessDetection:
         )
 
         # Cache is stale: both commit AND dirty state changed
+        assert read_audit_cache(str(temp_git_repo)) is None
+
+
+class TestWorkingTreeFingerprint:
+    """Tests for _working_tree_fingerprint (issue #1168)."""
+
+    @pytest.mark.unit
+    def test_changes_when_tracked_file_is_edited_again(self, temp_git_repo: Path):
+        tracked = temp_git_repo / "README.md"
+        tracked.write_text("first edit\n")
+        first = _working_tree_fingerprint(str(temp_git_repo))
+
+        tracked.write_text("")
+        second = _working_tree_fingerprint(str(temp_git_repo))
+
+        assert first is not None
+        assert second is not None
+        assert first != second
+
+    @pytest.mark.unit
+    def test_stable_when_nothing_changes(self, temp_git_repo: Path):
+        (temp_git_repo / "README.md").write_text("first edit\n")
+
+        assert _working_tree_fingerprint(str(temp_git_repo)) == _working_tree_fingerprint(str(temp_git_repo))
+
+    @pytest.mark.unit
+    def test_changes_when_untracked_file_is_edited(self, temp_git_repo: Path):
+        untracked = temp_git_repo / "notes.txt"
+        untracked.write_text("one\n")
+        first = _working_tree_fingerprint(str(temp_git_repo))
+
+        untracked.write_text("two\n")
+
+        assert first != _working_tree_fingerprint(str(temp_git_repo))
+
+    @pytest.mark.unit
+    def test_none_outside_a_git_repo(self, temp_dir: Path):
+        assert _working_tree_fingerprint(str(temp_dir)) is None
+
+
+class TestDirtyTreeCacheStaleness:
+    """Issue #1168: a cache written on a dirty tree must not survive later edits."""
+
+    @pytest.mark.unit
+    def test_second_edit_to_dirty_tree_is_a_miss(self, temp_git_repo: Path, sample_results, sample_summary):
+        tracked = temp_git_repo / "README.md"
+        tracked.write_text("first edit\n")
+        write_audit_cache(str(temp_git_repo), sample_results, sample_summary, 3, "test")
+        assert read_audit_cache(str(temp_git_repo)) is not None
+
+        tracked.write_text("")
+
+        assert read_audit_cache(str(temp_git_repo)) is None
+
+    @pytest.mark.unit
+    def test_unchanged_dirty_tree_is_a_hit(self, temp_git_repo: Path, sample_results, sample_summary):
+        (temp_git_repo / "README.md").write_text("first edit\n")
+        write_audit_cache(str(temp_git_repo), sample_results, sample_summary, 3, "test")
+
+        assert read_audit_cache(str(temp_git_repo)) is not None
+
+    @pytest.mark.unit
+    def test_fingerprint_recorded_only_for_dirty_trees(self, temp_git_repo: Path, sample_results, sample_summary):
+        write_audit_cache(str(temp_git_repo), sample_results, sample_summary, 3, "test")
+
+        cache_path = _get_cache_dir(str(temp_git_repo)) / CACHE_FILENAME
+        with open(cache_path) as f:
+            clean_envelope = json.load(f)
+        assert clean_envelope["commit_dirty"] is False
+        assert clean_envelope["worktree_fingerprint"] is None
+
+    @pytest.mark.unit
+    def test_envelope_without_fingerprint_misses_on_dirty_tree(
+        self, temp_git_repo: Path, sample_results, sample_summary
+    ):
+        (temp_git_repo / "README.md").write_text("first edit\n")
+        write_audit_cache(str(temp_git_repo), sample_results, sample_summary, 3, "test")
+
+        # An envelope written before fingerprints existed has no such field.
+        cache_path = _get_cache_dir(str(temp_git_repo)) / CACHE_FILENAME
+        with open(cache_path) as f:
+            data = json.load(f)
+        del data["worktree_fingerprint"]
+        with open(cache_path, "w") as f:
+            json.dump(data, f)
+
         assert read_audit_cache(str(temp_git_repo)) is None
 
 

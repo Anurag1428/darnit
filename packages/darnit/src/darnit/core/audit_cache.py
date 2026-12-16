@@ -138,6 +138,46 @@ def _is_working_tree_dirty(local_path: str) -> bool:
     return True
 
 
+def _working_tree_fingerprint(local_path: str) -> str | None:
+    """Return a digest of the uncommitted file contents, or None if unavailable.
+
+    The dirty flag alone cannot tell one dirty state from another: editing a
+    file that is already modified leaves both HEAD and the dirty flag
+    unchanged, so a cache written before that edit still looks fresh
+    (issue #1168). This digests what git would commit -- the tracked changes
+    against HEAD plus the contents of untracked, non-ignored files -- so a
+    further edit changes the value and the cache misses.
+    """
+    try:
+        diff = subprocess.run(
+            ["git", "diff", "HEAD", "--binary"],
+            cwd=local_path,
+            capture_output=True,
+            timeout=30,
+        )
+        untracked = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+            cwd=local_path,
+            capture_output=True,
+            timeout=30,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return None
+    if diff.returncode != 0 or untracked.returncode != 0:
+        return None
+
+    digest = hashlib.sha256()
+    digest.update(diff.stdout)
+    root = Path(local_path)
+    for raw_path in sorted(p for p in untracked.stdout.split(b"\0") if p):
+        digest.update(raw_path)
+        try:
+            digest.update((root / raw_path.decode("utf-8", "surrogateescape")).read_bytes())
+        except OSError:
+            return None
+    return digest.hexdigest()
+
+
 # ---------------------------------------------------------------------------
 # Internal store selection
 # ---------------------------------------------------------------------------
@@ -215,11 +255,13 @@ def write_audit_cache(
     """
     store, cache_key = _resolve_store_and_key(local_path, store, cache_key)
 
+    commit_dirty = _is_working_tree_dirty(local_path)
     envelope: dict[str, Any] = {
         "version": CACHE_VERSION,
         "timestamp": datetime.now(UTC).isoformat(),
         "commit": _get_head_commit(local_path),
-        "commit_dirty": _is_working_tree_dirty(local_path),
+        "commit_dirty": commit_dirty,
+        "worktree_fingerprint": _working_tree_fingerprint(local_path) if commit_dirty else None,
         "level": level,
         "framework": framework,
         "target": target,
@@ -354,6 +396,22 @@ def read_audit_cache(
             current_dirty,
         )
         return None
+
+    # Staleness: contents of a dirty tree (issue #1168). Two dirty states can
+    # differ even though HEAD and the dirty flag match, so a dirty-tree cache
+    # is only fresh while its fingerprint still matches. An envelope written
+    # before fingerprints existed has none, so a dirty tree misses and is
+    # re-audited.
+    if current_dirty:
+        cached_fingerprint = data.get("worktree_fingerprint")
+        current_fingerprint = _working_tree_fingerprint(local_path)
+        if (
+            cached_fingerprint is None
+            or current_fingerprint is None
+            or cached_fingerprint != current_fingerprint
+        ):
+            logger.debug("Audit cache stale: working tree contents changed")
+            return None
 
     logger.debug("Audit cache hit (commit=%s, dirty=%s)", cached_commit, cached_dirty)
     return data
