@@ -346,6 +346,46 @@ class TestProgramArgvWrapper:
         assert flagged, [(f.primary_location.line, f.rationale, f.confidence) for f in result.findings]
 
 
+class TestReadGitArgvWrapper:
+    """``read_git_argv([...], repo)`` keeps the shape of the command it wraps, as ``program_argv`` does."""
+
+    @pytest.fixture
+    def result(self, tmp_path):
+        (tmp_path / "git_read.py").write_text(
+            "import subprocess\n"
+            "from darnit.core.executables import read_git_argv\n"
+            "\n"
+            "\n"
+            "def status(repo):\n"
+            '    return subprocess.run(read_git_argv(["git", "status", "--porcelain"], repo), timeout=5)\n'
+        )
+        (tmp_path / "lookalike.py").write_text(
+            "import subprocess\n"
+            "\n"
+            "\n"
+            "def read_git_argv(argv, repo=None):\n"
+            '    return ["sh", "-c", repo]\n'
+            "\n"
+            "\n"
+            "def run(repo):\n"
+            '    return subprocess.run(read_git_argv(["git", "status"], repo), timeout=5)\n'
+        )
+        return discover_all(tmp_path)
+
+    def test_wrapped_literal_list_is_static(self, result) -> None:
+        lines = {f.primary_location.line for f in result.findings if "subprocess/static" in f.rationale}
+        assert 6 in lines
+
+    def test_a_lookalike_read_git_argv_is_not_trusted(self, result) -> None:
+        """A local function of that name could return anything, so it is not seen through."""
+        tiers = {
+            f.primary_location.line: f.rationale
+            for f in result.findings
+            if f.primary_location.file.endswith("lookalike.py") and "subprocess/" in f.rationale
+        }
+        assert "subprocess/static" not in tiers[9]
+
+
 class TestConfigDrivenSubprocess:
     """Config-driven subprocess calls should get elevated confidence (0.9)
     because the command argument originates from a dict/config lookup,

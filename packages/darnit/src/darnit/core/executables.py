@@ -28,6 +28,13 @@ Every program darnit starts goes through :func:`find_executable` (or
   own when the program starts.
 
 Results are not cached: ``PATH`` can change between calls.
+
+:func:`read_git_argv` applies the same rule one level down. ``git`` reads the
+audited repository's ``.git/config`` and a value there can name a program it
+starts: ``core.fsmonitor`` for ``git status``, ``gpg.program`` for a commit
+signature check. ``git clone`` never copies ``.git/config``, so this needs a
+directory whose ``.git`` came from an archive, a shared volume or a prepared
+workspace (#617).
 """
 
 from __future__ import annotations
@@ -48,6 +55,7 @@ __all__ = [
     "distrust_repository",
     "harden_windows_program_search",
     "program_argv",
+    "read_git_argv",
     "resolve_executable",
 ]
 
@@ -268,3 +276,53 @@ def harden_windows_program_search() -> None:
     if sys.platform == "win32":
         # Microsoft's documented spelling; Windows environment names ignore case.
         os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"  # noqa: SIM112
+
+
+# ---------------------------------------------------------------------------
+# Read-side git commands
+# ---------------------------------------------------------------------------
+
+#: Settings a read-side git command must not take from the audited repository.
+READ_ONLY_GIT_CONFIG: tuple[str, ...] = ("core.fsmonitor=false",)
+
+#: Programs a signature check starts, and the config key that names each.
+_SIGNATURE_PROGRAMS = (("gpg.program", "gpg"), ("gpg.ssh.program", "ssh-keygen"))
+
+
+def _signature_config(repo_root: str | os.PathLike[str]) -> list[str]:
+    """``gpg.program`` and ``gpg.ssh.program``, pinned to the operator's own programs.
+
+    A program that cannot be found outside the repository keeps git's own
+    default name, so git reports the signature as unverifiable, which is what
+    it does today, rather than starting something from the repository.
+    """
+    return [f"{key}={find_executable(name, repo_root) or name}" for key, name in _SIGNATURE_PROGRAMS]
+
+
+def read_git_argv(
+    argv: Sequence[str],
+    repo_root: str | os.PathLike[str],
+    *,
+    signatures: bool = False,
+) -> list[str]:
+    """``argv`` for a read-side git command, unable to start a program named in the repository's config.
+
+    The repository is the audited one: ``core.fsmonitor`` is turned off, and
+    with ``signatures=True`` the gpg programs are pinned outside it. Every
+    other git command darnit runs (``rev-parse``, ``remote get-url``,
+    ``describe``, ``symbolic-ref``, ``tag --list``, ``shortlog``, ``show-ref``,
+    ``ls-files``) reads nothing of that kind from config and can keep calling
+    :func:`program_argv` directly.
+
+    Pass ``signatures=True`` for a command that checks commit signatures
+    (``%G?``), which starts ``gpg.program``.
+    """
+    if not argv or argv[0] != "git":
+        raise ValueError("read_git_argv takes a git command")
+    config = list(READ_ONLY_GIT_CONFIG)
+    if signatures:
+        config += _signature_config(repo_root)
+    options: list[str] = ["--no-optional-locks"]
+    for setting in config:
+        options += ["-c", setting]
+    return program_argv([argv[0], *options, *argv[1:]], repo_root)

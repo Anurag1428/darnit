@@ -18,7 +18,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
-from darnit.core.executables import program_argv
+from darnit.core.executables import read_git_argv
 
 TRAILER_KEY = "Darnit-Remediation-Run"
 
@@ -39,8 +39,9 @@ class GitStateError(RuntimeError):
 
 
 def run_git(repo: str | Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run a read-side git command in ``repo``, which cannot make git start one of its programs."""
     return subprocess.run(
-        program_argv(["git", "--no-optional-locks", *args], repo),
+        read_git_argv(["git", *args], repo),
         cwd=repo,
         capture_output=True,
         text=True,

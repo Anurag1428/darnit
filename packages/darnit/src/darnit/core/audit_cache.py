@@ -45,7 +45,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from darnit.core.executables import program_argv
+from darnit.core.executables import program_argv, read_git_argv
 from darnit.core.logging import get_logger
 from darnit.sieve.models import CheckResult
 
@@ -127,7 +127,7 @@ def _is_working_tree_dirty(local_path: str) -> bool | None:
     """Return the dirty state, or None when Git cannot determine it."""
     try:
         result = subprocess.run(
-            program_argv(["git", "status", "--porcelain"], local_path),
+            read_git_argv(["git", "status", "--porcelain"], local_path),
             cwd=local_path,
             capture_output=True,
             text=True,

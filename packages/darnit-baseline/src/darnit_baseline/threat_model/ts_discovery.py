@@ -652,22 +652,23 @@ def _extract_python_data_stores(
 _PROGRAM_ARGV_IMPORT_RE = re.compile(
     rb"from\s+darnit\.core\.executables\s+import\s+(?:\((?P<group>[^)]*)\)|(?P<line>[^\n]*))"
 )
-_PROGRAM_ARGV_NAME_RE = re.compile(rb"(?<![\w.])program_argv\b(?!\s+as\b)")
-
-
-def _imports_darnit_program_argv(source: bytes) -> bool:
+# Wrappers that resolve the program and leave the command as their first argument.
+_ARGV_WRAPPERS = ("program_argv", "read_git_argv")
+def _imports_darnit_program_argv(source: bytes, name: bytes = b"program_argv") -> bool:
+    name_re = re.compile(rb"(?<![\w.])" + re.escape(name) + rb"\b(?!\s+as\b)")
     for match in _PROGRAM_ARGV_IMPORT_RE.finditer(source):
-        if _PROGRAM_ARGV_NAME_RE.search(match.group("group") or match.group("line") or b""):
+        if name_re.search(match.group("group") or match.group("line") or b""):
             return True
     return False
 
 
 def _unwrap_program_argv(node: Any | None, source: bytes) -> Any | None:
-    """``program_argv(<argv>, ...)`` has the shape of ``<argv>``.
+    """``program_argv(<argv>, ...)`` and ``read_git_argv(<argv>, repo, ...)`` have the shape of ``<argv>``.
 
     darnit's ``darnit.core.executables.program_argv`` only replaces the
-    program with its absolute path, so a call wrapped in it is classified
-    by the command it wraps. Only when the file imports
+    program with its absolute path, and ``read_git_argv`` builds its command
+    with it, so a call wrapped in either is classified by the command it
+    wraps. Only when the file imports
     it from there: a function of that name defined elsewhere could return
     anything. A static check cannot prove the imported module is darnit's,
     so this reduces, not prevents, a scanned repository lowering its own
@@ -679,9 +680,9 @@ def _unwrap_program_argv(node: Any | None, source: bytes) -> Any | None:
     if function is None:
         return node
     called = _text(function, source)
-    if called == "darnit.core.executables.program_argv":
+    if called in ("darnit.core.executables.program_argv", "darnit.core.executables.read_git_argv"):
         pass  # fully qualified
-    elif called != "program_argv" or not _imports_darnit_program_argv(source):
+    elif called not in _ARGV_WRAPPERS or not _imports_darnit_program_argv(source, called.encode()):
         return node
     arguments = node.child_by_field_name("arguments")
     if arguments is None:

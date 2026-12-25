@@ -15,7 +15,7 @@ precondition is :func:`darnit.remediation.git_state.check_repository_state`.
 import os
 import subprocess
 
-from darnit.core.executables import program_argv
+from darnit.core.executables import program_argv, read_git_argv
 from darnit.core.utils import detect_repo_from_git, validate_local_path
 from darnit.remediation import manifest
 from darnit.remediation.git_state import (
@@ -630,7 +630,7 @@ def get_remediation_status_impl(local_path: str = ".") -> str:
 
         # Get status
         result = subprocess.run(
-            program_argv(["git", "status", "--porcelain"], resolved_path),
+            read_git_argv(["git", "status", "--porcelain"], resolved_path),
             cwd=resolved_path,
             capture_output=True,
             text=True

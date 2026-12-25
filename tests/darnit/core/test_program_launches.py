@@ -4,8 +4,9 @@
 CI has no Windows job, so a new ``subprocess.run(["git", ...])`` would bring
 back the current-directory program search unnoticed. This reads the package
 sources (it runs nothing) and requires each launch's command to be a
-``program_argv(...)`` call, unless that exact command, in that function, is
-listed below with a reason. Exceptions name the command rather than a line
+``program_argv(...)`` call, or a ``read_git_argv(...)`` call that builds its
+command with one, unless that exact command, in that function, is listed
+below with a reason. Exceptions name the command rather than a line
 number, so a second launch added to the same function is still caught.
 """
 
@@ -40,6 +41,9 @@ _FORBIDDEN = {
 }
 _FORBIDDEN_PREFIXES = {("os", "exec"), ("os", "spawn"), ("os", "posix_spawn")}
 _MODULES = {"subprocess", "shutil", "asyncio", "os"}
+
+# Functions that resolve the program before it is started.
+_RESOLVERS = {"program_argv", "read_git_argv"}
 
 _OPENGREP = "packages/darnit-baseline/src/darnit_baseline/threat_model/opengrep_runner.py"
 _MCP_POOL = "packages/darnit/src/darnit/sieve/mcp_pool.py"
@@ -102,8 +106,8 @@ def _launches(path: Path) -> list[tuple[str, int, str, str]]:
                     found.append((name, child.lineno, written, f"{label} starts {written}"))
                 elif called in _LAUNCHES:
                     wrapped = isinstance(command, ast.Call) and (
-                        getattr(command.func, "id", None) == "program_argv"
-                        or getattr(command.func, "attr", None) == "program_argv"
+                        getattr(command.func, "id", None) in _RESOLVERS
+                        or getattr(command.func, "attr", None) in _RESOLVERS
                     )
                     if not wrapped:
                         found.append((name, child.lineno, written, f"{label}({written}) is not program_argv(...)"))
@@ -130,7 +134,8 @@ def test_every_program_launch_goes_through_the_resolver() -> None:
     unlisted = {site: problems for site, problems in _all_launches().items() if site not in ALLOWED}
     assert not unlisted, (
         "Start programs with subprocess.run(program_argv([...], repo_root), ...) from "
-        "darnit.core.executables, or add the call to ALLOWED with a reason:\n"
+        "darnit.core.executables, or with read_git_argv(...) from the same module, "
+        "or add the call to ALLOWED with a reason:\n"
         + "\n".join(f"{file} {function}: {'; '.join(problems)}" for (file, function, _), problems in unlisted.items())
     )
 
@@ -158,6 +163,18 @@ def test_the_check_catches_a_bare_launch(source: str, tmp_path: Path) -> None:
     path = tmp_path / "example.py"
     path.write_text(source, encoding="utf-8")
     assert _launches(path)
+
+
+def test_the_check_accepts_a_git_read_launch(tmp_path: Path) -> None:
+    """read_git_argv builds its command with program_argv, so it resolves the program too."""
+    path = tmp_path / "example.py"
+    path.write_text(
+        "import subprocess\n"
+        "from darnit.core.executables import read_git_argv\n"
+        'subprocess.run(read_git_argv(["git", "status"], "/repo"))\n',
+        encoding="utf-8",
+    )
+    assert _launches(path) == []
 
 
 def test_the_check_accepts_a_wrapped_launch(tmp_path: Path) -> None:

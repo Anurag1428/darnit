@@ -152,7 +152,7 @@ def _status_shim(monkeypatch: pytest.MonkeyPatch, status: str) -> None:
 
     def run(args, **kwargs):
         result = real_run(args, **kwargs)
-        if bare_argv(args)[:2] == ["git", "log"]:
+        if bare_argv(args)[:1] == ["git"] and "log" in args:
             lines = []
             for line in result.stdout.splitlines():
                 if "\x1f" in line:
@@ -181,6 +181,24 @@ class TestHandlerOnRealGit:
 
         assert result.status == HandlerResultStatus.ERROR
         assert result.error_class == "evaluation"
+
+    def test_a_repository_gpg_program_is_not_run(self, tmp_path: Path) -> None:
+        """A signature in the audited repository must not make git start the repository's own gpg (#617)."""
+        repo = _repo(tmp_path, unsigned_commits=0)
+        _commit_with_signature(repo, _random_openpgp_signature())
+        marker, program = tmp_path / "gpg-ran", tmp_path / "fake-gpg.sh"
+        program.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+        program.chmod(0o755)
+        _git(repo, "config", "gpg.program", str(program))
+
+        result = gittuf_commits_signed_handler({}, _ctx(repo))
+
+        assert result.status == HandlerResultStatus.ERROR
+        assert not marker.exists()
+
+        subprocess.run(["git", "log", "-1", "--format=%G?"], cwd=repo, capture_output=True)  # the hook is live
+        if not marker.exists():
+            pytest.skip("this git does not run gpg.program for %G?")
 
     def test_ssh_signature_without_allowed_signers_is_an_error(self, tmp_path: Path) -> None:
         """git reports N for an SSH signature it is not configured to check; the commit is signed."""
