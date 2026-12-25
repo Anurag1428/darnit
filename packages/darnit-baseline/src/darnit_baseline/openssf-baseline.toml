@@ -4164,7 +4164,11 @@ name = "CollaboratorReviewPolicy"
 description = "Collaborator review policy documented"
 tags = { level = 3, domain = "GV", governance = true, code-review = true }
 
-# FileExistsPass: CODEOWNERS file indicates a review policy is in place
+# No FileExistsPass on CODEOWNERS: the requirement is a policy about reviewing
+# collaborators before they are granted escalated permissions, and CODEOWNERS
+# assigns reviewers to paths rather than stating that policy. Requiring the
+# file failed projects that document the policy in GOVERNANCE.md or
+# CONTRIBUTING.md (#514).
 docs_url = "https://baseline.openssf.org/versions/2026-02-19#osps-gv-0401"
 location_hint = "GOVERNANCE.md"
 help_md = """Document collaborator vetting process.
@@ -4174,10 +4178,6 @@ help_md = """Document collaborator vetting process.
 2. Define criteria for elevated access
 3. Require sponsor/vouching for new maintainers
 """
-
-[[controls."OSPS-GV-04.01".passes]]
-handler = "file_exists"
-files = ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"]
 
 # PatternPass: Check CODEOWNERS for path assignment syntax or governance docs for review policy
 [[controls."OSPS-GV-04.01".passes]]
